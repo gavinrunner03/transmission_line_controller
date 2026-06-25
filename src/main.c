@@ -1,78 +1,72 @@
-#include "stm32f1xx.h"
+#include "stm32f1xx_hal.h"
 
-/* Debug variables for PlatformIO watch window */
-volatile uint32_t debug_main_alive = 0;
-volatile uint32_t debug_loop_count = 0;
-volatile uint32_t debug_fault_code = 0;
-volatile uint32_t debug_icsr = 0;
-volatile uint32_t debug_cfsr = 0;
-volatile uint32_t debug_hfsr = 0;
+TIM_HandleTypeDef htim3;
 
-static void delay(volatile uint32_t count)
-{
-    while (count--)
-    {
-        __NOP();
-    }
-}
+volatile uint16_t servo_us = 2500;   // change this in debugger
 
-void HardFault_Handler(void)
-{
-    debug_fault_code = 1;
-    debug_icsr = SCB->ICSR;
-    debug_cfsr = SCB->CFSR;
-    debug_hfsr = SCB->HFSR;
-
-    while (1)
-    {
-        /* Stay here for debugger */
-    }
-}
-
-void NMI_Handler(void)
-{
-    debug_fault_code = 2;
-
-    while (1)
-    {
-        /* Stay here for debugger */
-    }
-}
-
-void SysTick_Handler(void)
-{
-    debug_fault_code = 3;
-
-    while (1)
-    {
-        /* Stay here for debugger */
-    }
-}
+void gpio_pwm_init(void);
+void timer3_init(void);
+void servo_set_us(uint16_t us);
 
 int main(void)
 {
-    __disable_irq();
+    HAL_Init();
 
-    debug_main_alive = 1;
+    gpio_pwm_init();
+    timer3_init();
 
-    /* Enable GPIOC clock */
-    RCC->APB2ENR |= RCC_APB2ENR_IOPCEN;
-
-    /*
-     * Configure PC13 as output push-pull, 2 MHz.
-     * PC13 is CRH bits 23:20.
-     */
-    GPIOC->CRH &= ~(0xFU << 20);
-    GPIOC->CRH |=  (0x2U << 20);
+    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
 
     while (1)
     {
-        debug_loop_count++;
-
-        GPIOC->BRR = GPIO_BRR_BR13;      /* LED ON, usually active-low */
-        delay(4000000);
-
-        GPIOC->BSRR = GPIO_BSRR_BS13;    /* LED OFF */
-        delay(4000000);
+        servo_set_us(servo_us);
     }
+}
+
+void gpio_pwm_init(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+
+    gpio.Pin = GPIO_PIN_6;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+
+    HAL_GPIO_Init(GPIOA, &gpio);
+}
+
+void timer3_init(void)
+{
+    TIM_OC_InitTypeDef pwm = {0};
+
+    __HAL_RCC_TIM3_CLK_ENABLE();
+
+    /*
+     * Stock clock = 8 MHz.
+     * 8 MHz / 8 = 1 MHz timer count.
+     * 1 count = 1 us.
+     */
+    htim3.Instance = TIM3;
+    htim3.Init.Prescaler = 8 - 1;
+    htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+    htim3.Init.Period = 20000 - 1;   // 20 ms = 50 Hz
+    htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+
+    HAL_TIM_PWM_Init(&htim3);
+
+    pwm.OCMode = TIM_OCMODE_PWM1;
+    pwm.Pulse = 1500;
+    pwm.OCPolarity = TIM_OCPOLARITY_HIGH;
+    pwm.OCFastMode = TIM_OCFAST_DISABLE;
+
+    HAL_TIM_PWM_ConfigChannel(&htim3, &pwm, TIM_CHANNEL_1);
+}
+
+void servo_set_us(uint16_t us)
+{
+    if (us < 500)  us = 500;
+    if (us > 2500) us = 2500;
+
+    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, us);
 }
